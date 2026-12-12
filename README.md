@@ -272,6 +272,8 @@ When a new Dolphie version changes the replay schema, the daemon closes the old 
 
 `data` and `summary` are zstd frames of a JSON object. Decompress them with the `compression_dict` bytes loaded as a zstd dictionary with type auto-detection (a raw-content dictionary in current files, a trained one in older files). The first three rows of a file were written before the dictionary existed and decode with it all the same. `compression_dict` is NULL until the fourth row is written.
 
+An integer in a row can be outside the 64-bit range, so read integers with arbitrary precision. orjson, for example, reads such a value as a float. Files written by Dolphie 6.18.0 and earlier can hold a `NaN` or `Infinity` literal in a row that also holds such an integer. A strict JSON parser rejects that row. Dolphie skips it as unreadable.
+
 `data` is the whole snapshot: `global_status`, `global_variables`, `processlist`, `metric_manager`, `system_utilization`, and the tables each panel recorded. `summary` is a subset in the same shape, so one reader serves both columns:
 
 - `metric_manager`: every metric Dolphie graphs, cut to its latest value. Daemon files carry `_delta: true`. Dolphie has already converted counters into per-second rates
