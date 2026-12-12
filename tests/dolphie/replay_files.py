@@ -7,7 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-import orjson
+import msgspec
 import zstandard as zstd
 
 
@@ -43,6 +43,8 @@ def read_replay_rows(replay_file: Path, columns: str) -> list[tuple[Any, ...]]:
     with closing(open_read_only(replay_file)) as connection:
         rows = connection.execute(f"SELECT {columns} FROM replay_data ORDER BY id").fetchall()
     return [
-        tuple(orjson.loads(decompressor.decompress(value)) if isinstance(value, bytes) else value for value in row)
+        tuple(
+            msgspec.json.decode(decompressor.decompress(value)) if isinstance(value, bytes) else value for value in row
+        )
         for row in rows
     ]

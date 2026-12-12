@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import sqlite3
 import threading
@@ -11,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, TypeVar
 
-import orjson
+import msgspec
 import zstandard as zstd
 from loguru import logger
 from packaging.version import InvalidVersion
@@ -105,7 +104,7 @@ class ReplayManager:
     # any host and a DST change never steps the timeline back an hour
     ROW_TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
     # A row a daemon could not finish writing, or one another version wrote in a shape this one cannot read
-    UNREADABLE_ROW_ERRORS = (zstd.ZstdError, orjson.JSONDecodeError, TypeError)
+    UNREADABLE_ROW_ERRORS = (zstd.ZstdError, msgspec.DecodeError, TypeError)
     # What a row summary keeps besides metric_manager. The README documents the contract for other readers.
     # The summary keeps whole every flat section the recorder already filters at its query, so a
     # new status counter or system sample reaches readers with no change here. Only two kinds of
@@ -969,25 +968,6 @@ class ReplayManager:
         if self.dolphie.statements_summary_data and self.dolphie.statements_summary_data.filtered_data:
             data_dict["statements_summary_data"] = self.dolphie.statements_summary_data.filtered_data
 
-    def _serialize_data_dict(self, data_dict: dict[str, Any]) -> bytes:
-        """Serializes the data dictionary to bytes using orjson or json as fallback.
-
-        Args:
-            data_dict: The data dictionary to serialize.
-
-        Returns:
-            bytes: The serialized data.
-        """
-        # For large numbers, we need to use json instead of orjson to serialize the data
-        # to avoid exceeding 64-bit integer limit
-        # https://github.com/ijl/orjson/issues/301
-        try:
-            return orjson.dumps(data_dict)
-        except TypeError as e:
-            if str(e) == "Integer exceeds 64-bit range":
-                return json.dumps(data_dict).encode()
-            raise
-
     @classmethod
     def _summarize(cls, data_dict: dict[str, Any]) -> dict[str, Any]:
         """The subset of a row a timeline reads, in the row's own shape so one reader serves both.
@@ -1135,8 +1115,8 @@ class ReplayManager:
             )
 
         # Serialize and compress the data
-        data_dict_bytes = self._serialize_data_dict(data_dict)
-        summary_bytes = self._serialize_data_dict(self._summarize(data_dict)) if self.dolphie.replay_summary else None
+        data_dict_bytes = msgspec.json.encode(data_dict)
+        summary_bytes = msgspec.json.encode(self._summarize(data_dict)) if self.dolphie.replay_summary else None
         self._handle_compression_training(data_dict_bytes, summary_bytes)
 
         # Insert into database
@@ -1490,7 +1470,7 @@ class ReplayManager:
 
     def _decode_row(self, blob: bytes) -> dict[str, Any]:
         """Decompress and parse one stored row. Raises one of UNREADABLE_ROW_ERRORS when it cannot."""
-        data = orjson.loads(self._decompressor.decompress(blob))
+        data = msgspec.json.decode(self._decompressor.decompress(blob))
         if not isinstance(data, dict):
             raise TypeError(f"expected a JSON object, got {type(data).__name__}")
         return data

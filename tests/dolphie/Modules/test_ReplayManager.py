@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
-import orjson
+import msgspec
 import pytest
 import zstandard as zstd
 
@@ -54,7 +54,7 @@ def write_replay_file(
     spacing: timedelta = timedelta(seconds=2),
 ) -> None:
     """Writes rows the way the recorder does: samples without a dictionary, then a raw-content dictionary."""
-    samples = [orjson.dumps(make_row(index)) for index in range(ReplayManager.COMPRESSION_DICT_SAMPLES)]
+    samples = [msgspec.json.encode(make_row(index)) for index in range(ReplayManager.COMPRESSION_DICT_SAMPLES)]
     dictionary = zstd.ZstdCompressionDict(b"".join(samples), dict_type=zstd.DICT_TYPE_RAWCONTENT)
     plain = zstd.ZstdCompressor(level=ReplayManager.COMPRESSION_LEVEL)
     with_dict = zstd.ZstdCompressor(level=ReplayManager.COMPRESSION_LEVEL, dict_data=dictionary)
@@ -67,7 +67,7 @@ def write_replay_file(
             (2, "db1", 3306, "MySQL", ConnectionSource.mysql, dolphie_version, dictionary.as_bytes()),
         )
         for index in range(row_count):
-            payload = orjson.dumps(make_row(index))
+            payload = msgspec.json.encode(make_row(index))
             compressor = plain if index < len(samples) else with_dict
             connection.execute(
                 "INSERT INTO replay_data (timestamp, data) VALUES (?, ?)",
@@ -372,7 +372,7 @@ def test_raw_content_dictionary_reads_rows_written_before_and_after_it(tmp_path:
         manager.connection.executescript(SCHEMA)
         manager.connection.execute("INSERT INTO metadata (schema_version) VALUES (2)")
 
-        rows = [orjson.dumps(make_row(index)) for index in range(ReplayManager.COMPRESSION_DICT_SAMPLES + 3)]
+        rows = [msgspec.json.encode(make_row(index)) for index in range(ReplayManager.COMPRESSION_DICT_SAMPLES + 3)]
         blobs: list[bytes] = []
         for payload in rows:
             manager._handle_compression_training(payload, None)
@@ -645,6 +645,24 @@ def test_rows_are_stamped_in_utc_like_the_metric_history(tmp_path: Path) -> None
     assert before <= stamped <= after
 
 
+@pytest.mark.parametrize(
+    "value",
+    [2**64 + 5, -(2**63) - 1],
+    ids=["counter above the unsigned 64-bit range", "value below the signed 64-bit range"],
+)
+def test_integers_outside_64_bits_record_and_read_back_exactly(tmp_path: Path, value: int) -> None:
+    manager = ReplayManager(make_recording_dolphie(tmp_path))
+    manager.dolphie.global_status["Huge_counter"] = value
+    try:
+        manager.capture_state()
+    finally:
+        manager.close()
+
+    ((data,),) = read_replay_rows(Path(manager.replay_file), "data")
+    assert data["global_status"]["Huge_counter"] == value
+    assert isinstance(data["global_status"]["Huge_counter"], int)
+
+
 def test_readme_documents_every_summary_key_for_external_readers() -> None:
     readme = (Path(__file__).parents[3] / "README.md").read_text()
     section = readme.split("## Reading replay files from other tools", 1)[1].split("\n## ", 1)[0]
@@ -890,8 +908,8 @@ def test_compression_dictionary_samples_summaries_alongside_rows(tmp_path: Path)
     dictionary = read_compression_dict(replay_file)
     rows = read_rows(replay_file)
     # The prefix is the sampled rows followed by their summaries, verbatim
-    expected = b"".join(orjson.dumps(data) for _, data, _ in rows[:-1]) + b"".join(
-        orjson.dumps(summary) for _, _, summary in rows[:-1]
+    expected = b"".join(msgspec.json.encode(data) for _, data, _ in rows[:-1]) + b"".join(
+        msgspec.json.encode(summary) for _, _, summary in rows[:-1]
     )
     assert dictionary == expected
 
