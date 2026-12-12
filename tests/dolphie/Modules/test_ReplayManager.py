@@ -651,16 +651,22 @@ def test_rows_are_stamped_in_utc_like_the_metric_history(tmp_path: Path) -> None
     ids=["counter above the unsigned 64-bit range", "value below the signed 64-bit range"],
 )
 def test_integers_outside_64_bits_record_and_read_back_exactly(tmp_path: Path, value: int) -> None:
-    manager = ReplayManager(make_recording_dolphie(tmp_path))
-    manager.dolphie.global_status["Huge_counter"] = value
+    recorder = ReplayManager(make_recording_dolphie(tmp_path))
     try:
-        manager.capture_state()
+        recorder.dolphie.global_status["Huge_counter"] = value
+        recorder.capture_state()
     finally:
-        manager.close()
+        recorder.close()
 
-    ((data,),) = read_replay_rows(Path(manager.replay_file), "data")
-    assert data["global_status"]["Huge_counter"] == value
-    assert isinstance(data["global_status"]["Huge_counter"], int)
+    dolphie, _ = make_dolphie(Path(recorder.replay_file))
+    playback = ReplayManager(dolphie)
+    try:
+        assert playback.verify_replay_file()
+        frame = playback.get_next_refresh_interval()
+        assert frame is not None
+        assert frame.global_status["Huge_counter"] == value
+    finally:
+        playback.close()
 
 
 def test_readme_documents_every_summary_key_for_external_readers() -> None:

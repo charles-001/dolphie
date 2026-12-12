@@ -75,7 +75,7 @@ class PerformanceSchemaMetrics:
         # Process current query data
         for row in query_data:
             instance_value = row.get(self.metric_key)
-            # Skip rows where the metric key is None (msgspec cannot serialize None as dict keys)
+            # Skip rows where the metric key is None (a JSON object key cannot be None)
             if instance_value is None:
                 continue
             instance_name = coerce_str(instance_value)
