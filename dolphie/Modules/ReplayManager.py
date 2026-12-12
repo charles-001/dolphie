@@ -70,6 +70,15 @@ class ProxySQLReplayData:
 ProcesslistThreadType = TypeVar("ProcesslistThreadType", ProcesslistThread, ProxySQLProcesslistThread)
 
 
+class _MetricManagerRow(msgspec.Struct):
+    """A row decoded for its metric_manager only. The parser skips every other key without building it."""
+
+    metric_manager: dict[str, Any] | None = None
+
+
+_METRIC_MANAGER_ROW_DECODER = msgspec.json.Decoder(_MetricManagerRow)
+
+
 class ReplayManager:
     """ReplayManager class for capturing and replaying Dolphie instance states."""
 
@@ -1476,11 +1485,11 @@ class ReplayManager:
         return data
 
     def _decode_metric_manager(self, blob: bytes) -> dict[str, Any] | None:
+        """A row's metric_manager, or None when the row is unreadable or its metric_manager is not an object."""
         try:
-            metric_manager = self._decode_row(blob).get("metric_manager")
+            return _METRIC_MANAGER_ROW_DECODER.decode(self._decompressor.decompress(blob)).metric_manager
         except self.UNREADABLE_ROW_ERRORS:
             return None
-        return metric_manager if isinstance(metric_manager, dict) else None
 
     def fetch_global_variable_changes_for_current_replay_id(self):
         """Fetches global variable changes for the current replay ID."""
